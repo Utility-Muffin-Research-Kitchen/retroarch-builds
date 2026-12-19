@@ -13,12 +13,12 @@
 # carries the 4.4 set (58 / 58 / 56 / 5 / 3). Nothing on the device is shadowed,
 # and RetroArch reaches ours through an RPATH rather than by luck.
 #
-# Runs INSIDE the mlp1-toolchain image. Adapted from moonlight-poc/build.sh,
+# Runs INSIDE the xylem-toolchain image. Adapted from moonlight-poc/build.sh,
 # which proved the rkmpp path end to end (kmsgrab -> h264_rkmpp, 64-80 fps,
 # near-idle CPU). Differences: shared instead of static, no Sunshine staging.
 set -euo pipefail
 
-TC=/opt/mlp1-toolchain
+TC="${TOOLCHAIN_DIR:-/opt/xylem-toolchain}"
 export PATH="$TC/bin:$PATH"
 SYSROOT="$TC/aarch64-buildroot-linux-gnu/sysroot"
 CROSS=aarch64-buildroot-linux-gnu-

@@ -3,11 +3,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_TOOLCHAIN_REPO=""
-if [[ -d "$REPO_ROOT/../mlp1-toolchain" ]]; then
-    DEFAULT_TOOLCHAIN_REPO="$(cd "$REPO_ROOT/../mlp1-toolchain" && pwd)"
+if [[ -d "$REPO_ROOT/../xylem-toolchain" ]]; then
+    DEFAULT_TOOLCHAIN_REPO="$(cd "$REPO_ROOT/../xylem-toolchain" && pwd)"
 fi
 
-TOOLCHAIN_IMAGE="${TOOLCHAIN_IMAGE:-ghcr.io/utility-muffin-research-kitchen/mlp1-toolchain:local}"
+TOOLCHAIN_IMAGE="${TOOLCHAIN_IMAGE:-ghcr.io/utility-muffin-research-kitchen/xylem-toolchain:local}"
 TOOLCHAIN_REPO="${TOOLCHAIN_REPO:-$DEFAULT_TOOLCHAIN_REPO}"
 # The manifest records these defaults beside the values actually built, so
 # Leaf can refuse to reuse a binary built from an overridden source.
@@ -34,7 +34,7 @@ fi
 
 if [[ "${IN_MLP1_CONTAINER:-0}" != "1" ]]; then
     if [[ -z "$TOOLCHAIN_REPO" ]]; then
-        echo "TOOLCHAIN_REPO is required when ../mlp1-toolchain is not present." >&2
+        echo "TOOLCHAIN_REPO is required when ../xylem-toolchain is not present." >&2
         exit 1
     fi
     if ! docker image inspect "$TOOLCHAIN_IMAGE" >/dev/null 2>&1; then
@@ -61,7 +61,7 @@ if [[ "${IN_MLP1_CONTAINER:-0}" != "1" ]]; then
         -e MLP1_PATCH_SET="$MLP1_PATCH_SET" \
         -e MLP1_REQUIRE_FFMPEG="$MLP1_REQUIRE_FFMPEG" \
         -v "$REPO_ROOT":/workspace \
-        -v "$TOOLCHAIN_REPO":/mlp1-toolchain:ro \
+        -v "$TOOLCHAIN_REPO":/xylem-toolchain:ro \
         -w /workspace \
         "$TOOLCHAIN_IMAGE" \
         /workspace/build-mlp1.sh "$@"
@@ -70,10 +70,12 @@ fi
 
 JOBS="${JOBS:-$(nproc)}"
 
-if [[ -f /opt/mlp1-toolchain/umrk/mlp1-build-flags.env ]]; then
-    . /opt/mlp1-toolchain/umrk/mlp1-build-flags.env
-elif [[ -f /mlp1-toolchain/flags/mlp1-build-flags.env ]]; then
-    . /mlp1-toolchain/flags/mlp1-build-flags.env
+if [[ -f "${TOOLCHAIN_DIR:-/opt/xylem-toolchain}/umrk/mlp1-build-flags.env" ]]; then
+    . "${TOOLCHAIN_DIR:-/opt/xylem-toolchain}/umrk/mlp1-build-flags.env"
+elif [[ -f /xylem-toolchain/flags/umrk-build-flags.env ]]; then
+    . /xylem-toolchain/flags/umrk-build-flags.env
+elif [[ -f /xylem-toolchain/flags/mlp1-build-flags.env ]]; then
+    . /xylem-toolchain/flags/mlp1-build-flags.env
 else
     UMRK_MLP1_TARGET_SOC="rk3566"
     UMRK_MLP1_TARGET_CPU="cortex-a55"
@@ -410,8 +412,8 @@ fi
 
 verification_status="skipped"
 verified=false
-if [[ -x /mlp1-toolchain/scripts/verify-binary.sh ]]; then
-    /mlp1-toolchain/scripts/verify-binary.sh "$OUTPUT_BIN_DIR/retroarch"
+if [[ -x /xylem-toolchain/scripts/verify-binary.sh ]]; then
+    /xylem-toolchain/scripts/verify-binary.sh "$OUTPUT_BIN_DIR/retroarch"
     verification_status="passed"
     verified=true
 fi

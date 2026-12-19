@@ -20,7 +20,7 @@
 # RUNPATH of $ORIGIN/../lib/retroarch, so RetroArch loads this copy and nothing
 # else on the device sees it.
 #
-# Runs INSIDE the mlp1-toolchain image. build-mlp1.sh sources this file and
+# Runs INSIDE the xylem-toolchain image. build-mlp1.sh sources this file and
 # calls mlp1_sdl2_build; running it directly builds just the library.
 
 MLP1_SDL2_VERSION="2.28.5"
@@ -185,7 +185,7 @@ EOF
         sed -n '/^SDL2 Configure Summary:/,$p' "$work/configure.log"
         # The sysroot's wayland-scanner.pc names /usr/bin, which is the
         # container's, not the toolchain's.
-        make -j"${JOBS:-$(nproc)}" WAYLAND_SCANNER=/opt/mlp1-toolchain/bin/wayland-scanner \
+        make -j"${JOBS:-$(nproc)}" WAYLAND_SCANNER="${TOOLCHAIN_DIR:-/opt/xylem-toolchain}/bin/wayland-scanner" \
             >"$work/make.log" 2>&1 ||
             { tail -40 "$work/make.log"; exit 1; }
     ) || { mlp1_sdl2_fail "configure or make failed"; return 1; }
@@ -231,9 +231,9 @@ mlp1_sdl2_verify() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -euo pipefail
-    if [[ -f /opt/mlp1-toolchain/umrk/mlp1-build-flags.env ]]; then
-        . /opt/mlp1-toolchain/umrk/mlp1-build-flags.env
+    if [[ -f "${TOOLCHAIN_DIR:-/opt/xylem-toolchain}/umrk/mlp1-build-flags.env" ]]; then
+        . "${TOOLCHAIN_DIR:-/opt/xylem-toolchain}/umrk/mlp1-build-flags.env"
     fi
-    : "${UMRK_MLP1_PROFILE_CFLAGS:?run inside the mlp1-toolchain image}"
+    : "${UMRK_MLP1_PROFILE_CFLAGS:?run inside the xylem-toolchain image}"
     mlp1_sdl2_build "${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/output/mlp1/lib/retroarch}"
 fi
