@@ -2,14 +2,13 @@
 set -eu
 
 APP_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-MLP1_DEFAULT_SDCARD_PATH=/mnt/sdcard
+XYLEM_BOARD_FILE=${XYLEM_BOARD_FILE:-/etc/xylem/board}
 TG5040_DEFAULT_SDCARD_PATH=/mnt/SDCARD
 
 find_sdcard_root() {
     probe=$APP_DIR
     while [ "$probe" != "/" ] && [ -n "$probe" ]; do
         if [ -d "$probe/.system/leaf/platforms" ] ||
-           [ -f "$probe/.system/leaf/launcher/env.sh" ] ||
            { [ -d "$probe/Apps" ] && [ -d "$probe/.system" ]; }; then
             printf '%s\n' "$probe"
             return 0
@@ -23,9 +22,18 @@ find_sdcard_root() {
     esac
 }
 
+# Leaf sets PLATFORM for every app it starts; this is for a shell. Every board
+# on xylem has its card at /mnt/sdcard, so the OS's own board file says which.
 infer_platform() {
+    if [ -r "$XYLEM_BOARD_FILE" ]; then
+        board=$(. "$XYLEM_BOARD_FILE" > /dev/null 2>&1; printf '%s' "${XYLEM_BOARD:-}")
+        if [ -n "$board" ]; then
+            printf '%s\n' "$board"
+            return 0
+        fi
+    fi
+
     case "$SDCARD_PATH" in
-        "$MLP1_DEFAULT_SDCARD_PATH") printf '%s\n' mlp1; return 0 ;;
         "$TG5040_DEFAULT_SDCARD_PATH") printf '%s\n' tg5040; return 0 ;;
     esac
 
@@ -59,10 +67,6 @@ if [ -n "${UMRK_ENV_FILE:-}" ] && [ -f "$UMRK_ENV_FILE" ]; then
     . "$UMRK_ENV_FILE"
 elif [ -f "$PLATFORM_ENV_FILE" ]; then
     . "$PLATFORM_ENV_FILE"
-elif [ -n "${SDCARD_PATH:-}" ] && [ -f "$SDCARD_PATH/.system/leaf/launcher/env.sh" ]; then
-    . "$SDCARD_PATH/.system/leaf/launcher/env.sh"
-elif [ -f "$PAK_SDCARD_ROOT/.system/leaf/launcher/env.sh" ]; then
-    . "$PAK_SDCARD_ROOT/.system/leaf/launcher/env.sh"
 fi
 
 SDCARD_PATH=${SDCARD_PATH:-${JAWAKA_SDCARD_ROOT:-$PAK_SDCARD_ROOT}}
@@ -82,8 +86,7 @@ find_runner() {
 
     for candidate in \
         "$UMRK_BIN_PATH/jawaka-retroarch-runner" \
-        "$SDCARD_PATH/.system/leaf/platforms/$PLATFORM/launcher/bin/jawaka-retroarch-runner" \
-        "$SDCARD_PATH/.system/leaf/launcher/bin/jawaka-retroarch-runner"
+        "$SDCARD_PATH/.system/leaf/platforms/$PLATFORM/launcher/bin/jawaka-retroarch-runner"
     do
         if [ -x "$candidate" ]; then
             printf '%s\n' "$candidate"
