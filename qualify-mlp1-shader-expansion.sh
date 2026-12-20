@@ -22,7 +22,7 @@ fi
 MATRIX_ADB=(adb -s "$MATRIX_SERIAL")
 ROMS_ROOT="$(
     "${MATRIX_ADB[@]}" shell '
-for root in /mnt/sdcard /media/sdcard1; do
+for root in /mnt/sdcard /roms; do
     if [ -f "$root/Roms/PS/Tekken 3 (USA).chd" ]; then
         printf "%s\n" "$root"
     fi
