@@ -81,7 +81,7 @@ package package-native package-mlp1:
 package-platform:
 	@test -n "$(PLATFORM)" || { echo "usage: make package-platform PLATFORM=<platform>" >&2; exit 1; }
 	@case "$(PLATFORM)" in \
-		mlp1|mac|tg5040|tg5050|my355) $(MAKE) package-mlp1 ;; \
+		mlp1|rgdsplus|mac|tg5040|tg5050|my355) $(MAKE) package-mlp1 ;; \
 		*) echo "unsupported RetroArch pak platform: $(PLATFORM)" >&2; exit 1 ;; \
 	esac
 
