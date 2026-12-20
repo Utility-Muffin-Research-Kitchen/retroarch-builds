@@ -12,7 +12,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-$SCRIPT_DIR/output/mlp1}"
 BINARY="${BINARY:-$OUTPUT_DIR/bin/retroarch}"
-TOOLCHAIN_IMAGE="${TOOLCHAIN_IMAGE:-ghcr.io/utility-muffin-research-kitchen/mlp1-toolchain:latest}"
+TOOLCHAIN_IMAGE="${TOOLCHAIN_IMAGE:-ghcr.io/utility-muffin-research-kitchen/xylem-toolchain:main}"
 RETROARCH_SRC_DIR="${RETROARCH_SRC_DIR:-$SCRIPT_DIR/workdir/src/RetroArch}"
 # A recording build links FFmpeg 6.1, which the sysroot does not have. On the
 # card it sits in lib/ffmpeg beside bin/ (the binary's RUNPATH); a fresh build

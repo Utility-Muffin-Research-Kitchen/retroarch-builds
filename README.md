@@ -253,8 +253,8 @@ The upstream RetroArch source is **not** committed into this repo.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TOOLCHAIN_IMAGE` | `ghcr.io/utility-muffin-research-kitchen/mlp1-toolchain:local` | Local Docker image used for MLP1 builds |
-| `TOOLCHAIN_REPO` | adjacent `../mlp1-toolchain` checkout | Toolchain repo mounted for binary verification |
+| `TOOLCHAIN_IMAGE` | `ghcr.io/utility-muffin-research-kitchen/xylem-toolchain:local` | Local Docker image used for MLP1 builds |
+| `TOOLCHAIN_REPO` | adjacent `../xylem-toolchain` checkout | Toolchain repo mounted for binary verification |
 | `OUTPUT_DIR` | `./output/mlp1` | Final staged MLP1 output |
 | `BUILD_MANIFEST` | `./output/mlp1/build-manifest.json` | Generated manifest for the MLP1 binary |
 | `MLP1_NATIVE_WAYLAND` | `0` | Native Wayland path; default uses SDL2 video |

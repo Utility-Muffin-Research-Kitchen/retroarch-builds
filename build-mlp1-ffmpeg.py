@@ -21,7 +21,7 @@ VERIFY = ROOT / "scripts/verify-mlp1-ffmpeg.sh"
 OUTPUT = ROOT / "output/mlp1/ffmpeg"
 STAMP = OUTPUT / "input-stamp.json"
 IMAGE = os.environ.get(
-    "TOOLCHAIN_IMAGE", "ghcr.io/utility-muffin-research-kitchen/mlp1-toolchain:local"
+    "TOOLCHAIN_IMAGE", "ghcr.io/utility-muffin-research-kitchen/xylem-toolchain:local"
 )
 
 
