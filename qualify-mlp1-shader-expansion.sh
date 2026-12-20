@@ -2,38 +2,109 @@
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOST="${XYLEM_HOST:-10.61.0.1}"
+CARD="${XYLEM_CARD:-/mnt/sdcard}"
 HARNESS="$ROOT_DIR/performance-mlp1-shader.sh"
 AGGREGATOR="$ROOT_DIR/scripts/mlp1_shader_performance_matrix.py"
 MATRIX_ROOT="${SHADER_MATRIX_RESULTS_DIR:-$ROOT_DIR/output/mlp1/shader-expansion-matrix/$(date +%Y%m%d-%H%M%S)}"
 EXPECTED_CASES=14
 FAILURES=0
 
-mkdir -p "$MATRIX_ROOT"
-
-if [ -n "${ADB_SERIAL:-}" ]; then
-    MATRIX_SERIAL="$ADB_SERIAL"
-else
-    MATRIX_SERIAL="$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
-fi
-[ -n "${MATRIX_SERIAL:-}" ] || {
-    echo "No online adb device found." >&2
+case "$CARD" in
+    ""|*"'"*|*'"'*|*'$'*|*'`'*|*\\*)
+        echo "XYLEM_CARD contains unsupported shell characters" >&2
+        exit 2
+        ;;
+esac
+command -v ssh >/dev/null 2>&1 || {
+    echo "ssh is required for xylem shader qualification" >&2
     exit 1
 }
-MATRIX_ADB=(adb -s "$MATRIX_SERIAL")
-ROMS_ROOT="$(
-    "${MATRIX_ADB[@]}" shell '
-for root in /mnt/sdcard /roms; do
-    if [ -f "$root/Roms/PS/Tekken 3 (USA).chd" ]; then
-        printf "%s\n" "$root"
+
+if [ -n "${ADB_SERIAL:-}" ]; then
+    echo "ADB_SERIAL is ignored on xylem; set XYLEM_HOST to pick the unit." >&2
+    unset ADB_SERIAL
+fi
+
+ssh_() {
+    local key="${LEAF_XYLEM_SSH_KEY:-${GG_SSH_KEY:-}}"
+    set -- -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no \
+        -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=5 \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=3 root@"$HOST" "$@"
+    if [ -n "$key" ]; then
+        ssh -i "$key" -o IdentitiesOnly=yes "$@"
+    else
+        ssh "$@"
     fi
-done
-' | tr -d '\r'
-)"
-if [ -z "$ROMS_ROOT" ] || [[ "$ROMS_ROOT" == *$'\n'* ]]; then
-    echo "could not uniquely resolve the second-card ROM root" >&2
+}
+
+CARD_STATE="$(ssh_ "mountpoint -q '$CARD' && echo mounted || echo unmounted")" || {
+    echo "Cannot reach $HOST over SSH." >&2
+    exit 1
+}
+CARD_STATE="${CARD_STATE%$'\r'}"
+if [ "$CARD_STATE" != "mounted" ]; then
+    echo "$HOST has nothing mounted at $CARD." >&2
     exit 1
 fi
-echo "Second-card ROM root: $ROMS_ROOT"
+
+BOARD="$(
+    ssh_ 'XYLEM_BOARD=; GG_BOARD=; if [ -f /etc/xylem/board ]; then . /etc/xylem/board; echo "$XYLEM_BOARD"; elif [ -f /etc/gg/board ]; then . /etc/gg/board; echo "$GG_BOARD"; fi'
+)"
+BOARD="${BOARD%$'\r'}"
+case "$BOARD" in
+    mlp1|rgdsplus) ;;
+    *)
+        echo "Unsupported xylem board on $HOST: ${BOARD:-unknown} (expected mlp1 or rgdsplus)." >&2
+        exit 1
+        ;;
+esac
+
+RUNNING_GAMES="$(
+    ssh_ '
+        pids=$(pidof retroarch PPSSPPSDL flycast dsperate drastic64 mupen64plus yabasanshiro 2>/dev/null || true)
+        nl=$(printf "\nX"); nl=${nl%X}
+        for c in /proc/[0-9]*/cmdline; do
+            [ -r "$c" ] || continue
+            args=$(tr "\0" "\n" < "$c" 2>/dev/null) || continue
+            a0=${args%%"$nl"*}
+            case $a0 in
+            *ld-linux-armhf.so.3)
+                case "$nl$args$nl" in
+                *"${nl}retroarch${nl}"*|*"/retroarch${nl}"*)
+                    p=${c#/proc/}; pids="$pids ${p%/cmdline}"
+                    ;;
+                esac
+                ;;
+            esac
+        done
+        echo $pids
+    '
+)"
+RUNNING_GAMES="${RUNNING_GAMES%$'\r'}"
+if [ -n "$RUNNING_GAMES" ]; then
+    echo "A game is running on $HOST (pid $RUNNING_GAMES); quit it first." >&2
+    exit 1
+fi
+
+mkdir -p "$MATRIX_ROOT"
+
+# The test games may be on either card: xylem mounts the second one at /roms.
+ROMS_ROOT="$(
+    ssh_ "
+for root in '$CARD' /roms; do
+    if [ -f \"\$root/Roms/PS/Tekken 3 (USA).chd\" ]; then
+        printf '%s\\n' \"\$root\"
+    fi
+done
+" | tr -d '\r'
+)"
+if [ -z "$ROMS_ROOT" ] || [[ "$ROMS_ROOT" == *$'\n'* ]]; then
+    echo "could not find Roms/PS/Tekken 3 (USA).chd on exactly one card ($CARD or /roms)" >&2
+    exit 1
+fi
+echo "Host:     $HOST (board: $BOARD)"
+echo "ROM root: $ROMS_ROOT"
 
 run_case() {
     local case_id="$1"
@@ -46,7 +117,9 @@ run_case() {
 
     echo
     echo "=== $case_id ==="
-    if SHADER_PERF_RESULTS_DIR="$MATRIX_ROOT/$case_id" \
+    if XYLEM_HOST="$HOST" \
+        XYLEM_CARD="$CARD" \
+        SHADER_PERF_RESULTS_DIR="$MATRIX_ROOT/$case_id" \
         SHADER_PERF_PRESET="$preset" \
         SHADER_PERF_CORE_ID="$core" \
         SHADER_PERF_REMOTE_CONTENT="$content" \

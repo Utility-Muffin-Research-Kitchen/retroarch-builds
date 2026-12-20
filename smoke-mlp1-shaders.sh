@@ -2,9 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE_ROOT="$(cd "$ROOT_DIR/.." && pwd)"
-LEAF_ROOT="${LEAF_ROOT:-$WORKSPACE_ROOT/Leaf}"
-RESOLVER="$LEAF_ROOT/scripts/adb-resolve-umrk-sd.sh"
+HOST="${XYLEM_HOST:-10.61.0.1}"
+CARD="${XYLEM_CARD:-/mnt/sdcard}"
 MANIFEST="${SHADER_MANIFEST:-$ROOT_DIR/output/mlp1/shaders/manifest.json}"
 FIXTURE="${SHADER_TEST_CONTENT:-$ROOT_DIR/tests/fixtures/mlp1-shader-test.p8}"
 CORE_ID="${SHADER_TEST_CORE_ID:-fake08}"
@@ -18,6 +17,8 @@ RESULT_DIR="$RESULT_ROOT/$(date +%Y%m%d-%H%M%S)"
 RESULT_TSV="$RESULT_DIR/results.tsv"
 LOCAL_WORK="$(mktemp -d "${TMPDIR:-/tmp}/leaf-shader-smoke.XXXXXX")"
 REMOTE_READY=0
+REMOTE_XDG_RUNTIME_DIR="/run/xylem/xdg"
+REMOTE_WAYLAND_DISPLAY="wayland-1"
 
 case "$REMOTE_DIR" in
     /tmp/leaf-shader-smoke|/tmp/leaf-shader-smoke-*) ;;
@@ -26,8 +27,14 @@ case "$REMOTE_DIR" in
         exit 2
         ;;
 esac
+case "$CARD" in
+    ""|*"'"*|*'"'*|*'$'*|*'`'*|*\\*)
+        echo "XYLEM_CARD contains unsupported shell characters" >&2
+        exit 2
+        ;;
+esac
 
-for path in "$RESOLVER" "$MANIFEST" "$RETROARCH_BUILD_MANIFEST"; do
+for path in "$MANIFEST" "$RETROARCH_BUILD_MANIFEST"; do
     [ -f "$path" ] || { echo "missing shader smoke input: $path" >&2; exit 1; }
 done
 if [ -z "$REMOTE_CONTENT_SOURCE" ] && [ ! -f "$FIXTURE" ]; then
@@ -46,37 +53,120 @@ case "$REMOTE_CONTENT_SOURCE" in
         exit 2
         ;;
 esac
-command -v python3 >/dev/null 2>&1 || {
-    echo "python3 is required for manifest/report processing" >&2
-    exit 1
-}
-command -v ffmpeg >/dev/null 2>&1 || {
-    echo "ffmpeg is required for non-black screenshot validation" >&2
-    exit 1
-}
+for cmd in ssh scp python3 ffmpeg; do
+    command -v "$cmd" >/dev/null 2>&1 || {
+        echo "$cmd is required for shader smoke testing" >&2
+        exit 1
+    }
+done
 
 if [ -n "${ADB_SERIAL:-}" ]; then
-    SERIAL="$ADB_SERIAL"
-else
-    SERIAL="$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
+    echo "ADB_SERIAL is ignored on xylem; set XYLEM_HOST to pick the unit." >&2
 fi
-[ -n "${SERIAL:-}" ] || { echo "No online adb device found." >&2; exit 1; }
-ADB=(adb -s "$SERIAL")
-"${ADB[@]}" get-state 2>/dev/null | grep -qx device || {
-    echo "ADB device is not online: $SERIAL" >&2
-    exit 1
+
+ssh_() {
+    local key="${LEAF_XYLEM_SSH_KEY:-${GG_SSH_KEY:-}}"
+    set -- -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no \
+        -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=5 \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=3 root@"$HOST" "$@"
+    if [ -n "$key" ]; then
+        ssh -i "$key" -o IdentitiesOnly=yes "$@"
+    else
+        ssh "$@"
+    fi
 }
 
-REMOTE_SD="$(
-    ADB_SERIAL="$SERIAL" PLATFORM_ID=mlp1 REMOTE_SDCARD_PATH=auto "$RESOLVER"
+# xylem has no sftp-server, so scp uses its original protocol (-O).
+scp_() {
+    local key="${LEAF_XYLEM_SSH_KEY:-${GG_SSH_KEY:-}}"
+    set -- -O -q -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no \
+        -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=5 \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$@"
+    if [ -n "$key" ]; then
+        scp -i "$key" -o IdentitiesOnly=yes "$@"
+    else
+        scp "$@"
+    fi
+}
+
+resolve_wayland_env() {
+    local wayland_env
+    wayland_env="$(
+        ssh_ '
+            set -- $(pidof jawakad 2>/dev/null || true)
+            pid=${1:-}
+            xdg=""
+            wayland=""
+            if [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then
+                xdg=$(tr "\0" "\n" < "/proc/$pid/environ" 2>/dev/null | sed -n "s/^XDG_RUNTIME_DIR=//p" | head -n 1)
+                wayland=$(tr "\0" "\n" < "/proc/$pid/environ" 2>/dev/null | sed -n "s/^WAYLAND_DISPLAY=//p" | head -n 1)
+            fi
+            printf "%s\t%s\n" "${xdg:-/run/xylem/xdg}" "${wayland:-wayland-1}"
+        '
+    )"
+    wayland_env="${wayland_env%$'\r'}"
+    IFS=$'\t' read -r REMOTE_XDG_RUNTIME_DIR REMOTE_WAYLAND_DISPLAY <<<"$wayland_env"
+    REMOTE_XDG_RUNTIME_DIR="${REMOTE_XDG_RUNTIME_DIR:-/run/xylem/xdg}"
+    REMOTE_WAYLAND_DISPLAY="${REMOTE_WAYLAND_DISPLAY:-wayland-1}"
+}
+
+CARD_STATE="$(ssh_ "mountpoint -q '$CARD' && echo mounted || echo unmounted")" || {
+    echo "Cannot reach $HOST over SSH." >&2
+    exit 1
+}
+CARD_STATE="${CARD_STATE%$'\r'}"
+if [ "$CARD_STATE" != "mounted" ]; then
+    echo "$HOST has nothing mounted at $CARD." >&2
+    exit 1
+fi
+
+BOARD="$(
+    ssh_ 'XYLEM_BOARD=; GG_BOARD=; if [ -f /etc/xylem/board ]; then . /etc/xylem/board; echo "$XYLEM_BOARD"; elif [ -f /etc/gg/board ]; then . /etc/gg/board; echo "$GG_BOARD"; fi'
 )"
-REMOTE_PLATFORM="$REMOTE_SD/.system/leaf/platforms/mlp1"
+BOARD="${BOARD%$'\r'}"
+case "$BOARD" in
+    mlp1|rgdsplus) ;;
+    *)
+        echo "Unsupported xylem board on $HOST: ${BOARD:-unknown} (expected mlp1 or rgdsplus)." >&2
+        exit 1
+        ;;
+esac
+
+RUNNING_GAMES="$(
+    ssh_ '
+        pids=$(pidof retroarch PPSSPPSDL flycast dsperate drastic64 mupen64plus yabasanshiro 2>/dev/null || true)
+        nl=$(printf "\nX"); nl=${nl%X}
+        for c in /proc/[0-9]*/cmdline; do
+            [ -r "$c" ] || continue
+            args=$(tr "\0" "\n" < "$c" 2>/dev/null) || continue
+            a0=${args%%"$nl"*}
+            case $a0 in
+            *ld-linux-armhf.so.3)
+                case "$nl$args$nl" in
+                *"${nl}retroarch${nl}"*|*"/retroarch${nl}"*)
+                    p=${c#/proc/}; pids="$pids ${p%/cmdline}"
+                    ;;
+                esac
+                ;;
+            esac
+        done
+        echo $pids
+    '
+)"
+RUNNING_GAMES="${RUNNING_GAMES%$'\r'}"
+if [ -n "$RUNNING_GAMES" ]; then
+    echo "A game is running on $HOST (pid $RUNNING_GAMES); quit it first." >&2
+    exit 1
+fi
+
+REMOTE_PLATFORM="$CARD/.system/leaf/platforms/$BOARD"
 REMOTE_RETROARCH="$REMOTE_PLATFORM/bin/retroarch"
 REMOTE_CORE="$REMOTE_PLATFORM/cores/${CORE_ID}_libretro.so"
 REMOTE_INFO="$REMOTE_PLATFORM/info/${CORE_ID}_libretro.info"
 REMOTE_BUNDLE="$REMOTE_PLATFORM/shaders"
-REMOTE_SHADERS="${SHADER_SMOKE_REMOTE_SHADERS:-$REMOTE_SD/.umrk/mlp1/retroarch/.config/retroarch/shaders}"
+REMOTE_SHADERS="${SHADER_SMOKE_REMOTE_SHADERS:-$CARD/.umrk/$BOARD/retroarch/.config/retroarch/shaders}"
 REMOTE_CTL="$REMOTE_PLATFORM/launcher/bin/jawaka-retroarchctl"
+REMOTE_ENV="$REMOTE_PLATFORM/launcher/env.sh"
 if [ -n "$REMOTE_CONTENT_SOURCE" ]; then
     REMOTE_FIXTURE="$REMOTE_CONTENT_SOURCE"
     CONTENT_KIND="device-provided"
@@ -108,9 +198,9 @@ printf 'preset\tpass\tduration_ms\tluma_yavg\tscreenshot\tmenu_screenshot\tlog\n
 cleanup() {
     set +e
     if [ "$REMOTE_READY" = "1" ]; then
-        "${ADB[@]}" shell "'$REMOTE_CTL' --timeout-ms 500 --port '$PORT' quit" \
+        ssh_ "[ -f '$REMOTE_ENV' ] && . '$REMOTE_ENV' >/dev/null; '$REMOTE_CTL' --timeout-ms 500 --port '$PORT' quit" \
             >/dev/null 2>&1 || true
-        "${ADB[@]}" shell "
+        ssh_ "
 REMOTE='$REMOTE_DIR'
 if [ -f \"\$REMOTE/retroarch.pid\" ]; then
     pid=\$(cat \"\$REMOTE/retroarch.pid\" 2>/dev/null || true)
@@ -122,8 +212,9 @@ if [ -f \"\$REMOTE/paused-pids\" ]; then
     done < \"\$REMOTE/paused-pids\"
 fi
 " >/dev/null 2>&1 || true
-        "${ADB[@]}" pull "$REMOTE_DIR/logs/." "$RESULT_DIR/device-logs/" >/dev/null 2>&1 || true
-        "${ADB[@]}" shell "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1 || true
+        rm -rf "$RESULT_DIR/device-logs"
+        scp_ -r "root@$HOST:$REMOTE_DIR/logs" "$RESULT_DIR/device-logs" >/dev/null 2>&1 || true
+        ssh_ "rm -rf '$REMOTE_DIR'" >/dev/null 2>&1 || true
     fi
     rm -rf "$LOCAL_WORK"
     set -e
@@ -133,35 +224,58 @@ trap cleanup EXIT HUP INT TERM
 for remote_path in \
     "$REMOTE_RETROARCH" "$REMOTE_CORE" "$REMOTE_INFO" \
     "$REMOTE_BUNDLE/manifest.json" "$REMOTE_CTL"; do
-    "${ADB[@]}" shell "test -f '$remote_path'" || {
+    ssh_ "test -f '$remote_path'" || {
         echo "missing staged device artifact: $remote_path" >&2
         exit 1
     }
 done
 if [ -n "$REMOTE_CONTENT_SOURCE" ]; then
-    "${ADB[@]}" shell "test -f '$REMOTE_FIXTURE'" || {
+    ssh_ "test -f '$REMOTE_FIXTURE'" || {
         echo "device test content does not exist: $REMOTE_FIXTURE" >&2
         exit 1
     }
 fi
-"${ADB[@]}" shell "command -v weston-screenshooter >/dev/null 2>&1" || {
-    echo "weston-screenshooter is required for the menu display check" >&2
-    exit 1
-}
+resolve_wayland_env
 
-echo "Using adb device: $SERIAL"
+echo "Using xylem host: $HOST (board: $BOARD)"
 echo "Using platform payload: $REMOTE_PLATFORM"
 echo "Writing results: $RESULT_DIR"
 
-"${ADB[@]}" shell "rm -rf '$REMOTE_DIR' && mkdir -p \
+ssh_ "rm -rf '$REMOTE_DIR' && mkdir -p \
     '$REMOTE_DIR/content' '$REMOTE_DIR/home' '$REMOTE_DIR/logs' \
     '$REMOTE_DIR/saves' '$REMOTE_DIR/states' '$REMOTE_DIR/system' \
     '$REMOTE_SCREENSHOTS' '$REMOTE_DISPLAY_SCREENSHOTS'"
 if [ -z "$REMOTE_CONTENT_SOURCE" ]; then
-    "${ADB[@]}" push "$FIXTURE" "$REMOTE_FIXTURE" >/dev/null
+    scp_ "$FIXTURE" "root@$HOST:$REMOTE_FIXTURE" >/dev/null
 fi
 REMOTE_READY=1
 
+# Weston grants weston-screenshooter only when it runs with --debug, which
+# xylem's doesn't by default. Ask once, before RetroArch starts, and skip the
+# panel captures when Weston refuses.
+DISPLAY_CAPTURE=0
+if ssh_ "
+rc=1
+probe='$REMOTE_DIR/display-probe'
+if command -v weston-screenshooter >/dev/null 2>&1 &&
+    rm -rf \"\$probe\" && mkdir -p \"\$probe\" && cd \"\$probe\"; then
+    XDG_RUNTIME_DIR='$REMOTE_XDG_RUNTIME_DIR' WAYLAND_DISPLAY='$REMOTE_WAYLAND_DISPLAY' \\
+        weston-screenshooter >/dev/null 2>&1
+    ls | grep -q '[.]png\$' && rc=0
+    cd /
+fi
+rm -rf \"\$probe\"
+exit \$rc
+"; then
+    DISPLAY_CAPTURE=1
+else
+    echo "Weston on $HOST refuses screenshots (it allows them only with --debug): skipping the menu display check" >&2
+fi
+
+# No joypad: the harness drives RetroArch through its command port. RetroArch
+# stops rumble on the Leaf Gamepad when its menu opens, and jawakad, which
+# answers for that pad, is paused here, so a joypad would block RetroArch for
+# uinput's 30-second timeout.
 cat >"$LOCAL_WORK/retroarch.cfg" <<CFG
 config_save_on_exit = "false"
 video_driver = "gl"
@@ -175,7 +289,7 @@ video_gpu_screenshot = "true"
 audio_driver = "alsa"
 audio_mute = "true"
 input_driver = "sdl2"
-input_joypad_driver = "sdl2"
+input_joypad_driver = "null"
 input_autodetect_enable = "false"
 network_cmd_enable = "true"
 network_cmd_port = "$PORT"
@@ -194,29 +308,31 @@ quit_press_twice = "false"
 stdin_cmd_enable = "false"
 log_verbosity = "true"
 CFG
-"${ADB[@]}" push "$LOCAL_WORK/retroarch.cfg" "$REMOTE_CONFIG" >/dev/null
+scp_ "$LOCAL_WORK/retroarch.cfg" "root@$HOST:$REMOTE_CONFIG" >/dev/null
 
 cat >"$LOCAL_WORK/launch-retroarch.sh" <<SH
 #!/bin/sh
-export XDG_RUNTIME_DIR=/var/run
-export WAYLAND_DISPLAY=wayland-0
+if [ -f "$REMOTE_ENV" ]; then
+    . "$REMOTE_ENV"
+fi
+export XDG_RUNTIME_DIR="$REMOTE_XDG_RUNTIME_DIR"
+export WAYLAND_DISPLAY="$REMOTE_WAYLAND_DISPLAY"
 export SDL_VIDEODRIVER=wayland
+export LD_LIBRARY_PATH="$REMOTE_PLATFORM/lib/retroarch\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 export HOME="$REMOTE_DIR/home"
+export XDG_CONFIG_HOME="$REMOTE_DIR/home/.config"
+export XDG_DATA_HOME="$REMOTE_DIR/home/.local/share"
+export XDG_CACHE_HOME="$REMOTE_DIR/home/.cache"
 cd "$REMOTE_DIR" || exit 1
 exec "$REMOTE_RETROARCH" --config "$REMOTE_CONFIG" \
     -L "$REMOTE_CORE" "$REMOTE_FIXTURE" --verbose \
     >"$REMOTE_LOG" 2>&1 < /dev/null
 SH
-"${ADB[@]}" push "$LOCAL_WORK/launch-retroarch.sh" "$REMOTE_DIR/launch-retroarch.sh" >/dev/null
-"${ADB[@]}" shell "chmod 755 '$REMOTE_DIR/launch-retroarch.sh'"
-
-if "${ADB[@]}" shell "pidof retroarch >/dev/null 2>&1"; then
-    echo "RetroArch is already running; quit the current game before shader qualification." >&2
-    exit 1
-fi
+scp_ "$LOCAL_WORK/launch-retroarch.sh" "root@$HOST:$REMOTE_DIR/launch-retroarch.sh" >/dev/null
+ssh_ "chmod 755 '$REMOTE_DIR/launch-retroarch.sh'"
 
 echo "Pausing the launcher stack for exclusive display ownership"
-"${ADB[@]}" shell "
+ssh_ "
 : > '$REMOTE_DIR/paused-pids'
 for name in jawakad jawaka-launcher jawaka-menu; do
     for pid in \$(pidof \"\$name\" 2>/dev/null || true); do
@@ -226,7 +342,7 @@ for name in jawakad jawaka-launcher jawaka-menu; do
 done
 "
 run_ctl() {
-    local command="'$REMOTE_CTL' --timeout-ms 1500 --port '$PORT'"
+    local command="[ -f '$REMOTE_ENV' ] && . '$REMOTE_ENV' >/dev/null; '$REMOTE_CTL' --timeout-ms 1500 --port '$PORT'"
     local arg
     for arg in "$@"; do
         case "$arg" in
@@ -237,7 +353,7 @@ run_ctl() {
         esac
         command="$command '$arg'"
     done
-    "${ADB[@]}" shell "$command"
+    ssh_ "$command"
 }
 
 wait_for_port() {
@@ -256,7 +372,7 @@ wait_for_port() {
 wait_for_exit() {
     local _
     for _ in $(seq 1 40); do
-        if ! "${ADB[@]}" shell "pidof retroarch >/dev/null 2>&1"; then
+        if ! ssh_ "pidof retroarch >/dev/null 2>&1"; then
             return 0
         fi
         sleep 0.25
@@ -307,13 +423,13 @@ wait_for_remote_png() {
     local _
     for _ in $(seq 1 40); do
         remote_path="$(
-            "${ADB[@]}" shell \
+            ssh_ \
                 "find '$directory' -type f -name '*.png' | sort | tail -1" |
                 tr -d '\r'
         )"
         if [ -n "$remote_path" ]; then
             size="$(
-                "${ADB[@]}" shell "stat -c %s '$remote_path' 2>/dev/null" |
+                ssh_ "stat -c %s '$remote_path' 2>/dev/null" |
                     tr -d '\r'
             )"
             case "$size" in
@@ -336,9 +452,9 @@ wait_for_remote_png() {
 capture_display() {
     local local_path="$1"
     local remote_path
-    "${ADB[@]}" shell "
+    ssh_ "
 cd '$REMOTE_DISPLAY_SCREENSHOTS' &&
-XDG_RUNTIME_DIR=/var/run WAYLAND_DISPLAY=wayland-0 \
+XDG_RUNTIME_DIR='$REMOTE_XDG_RUNTIME_DIR' WAYLAND_DISPLAY='$REMOTE_WAYLAND_DISPLAY' \
     weston-screenshooter >/dev/null 2>&1
 "
     remote_path="$(wait_for_remote_png "$REMOTE_DISPLAY_SCREENSHOTS")"
@@ -346,12 +462,12 @@ XDG_RUNTIME_DIR=/var/run WAYLAND_DISPLAY=wayland-0 \
         echo "Weston did not create a display screenshot" >&2
         return 1
     }
-    "${ADB[@]}" pull "$remote_path" "$local_path" >/dev/null
+    scp_ "root@$HOST:$remote_path" "$local_path" >/dev/null
     [ -s "$local_path" ] || {
         echo "Weston display screenshot is empty after transfer" >&2
         return 1
     }
-    "${ADB[@]}" shell "rm -f '$remote_path'"
+    ssh_ "rm -f '$remote_path'"
 }
 
 for preset_relative in "${PRESETS[@]}"; do
@@ -359,21 +475,21 @@ for preset_relative in "${PRESETS[@]}"; do
     preset_slug="${preset_relative//\//_}"
     echo "Qualifying $preset_relative"
     for pass in $(seq 1 "$REPEAT_COUNT"); do
-        "${ADB[@]}" shell "rm -f '$REMOTE_LOG' '$REMOTE_DIR/retroarch.pid'; \
+        ssh_ "rm -f '$REMOTE_LOG' '$REMOTE_DIR/retroarch.pid'; \
             rm -f '$REMOTE_SCREENSHOTS/'*.png 2>/dev/null || true; \
             rm -rf '$REMOTE_DIR/states' && mkdir -p '$REMOTE_DIR/states'"
         started_ms="$(milliseconds)"
-        "${ADB[@]}" shell "start-stop-daemon -S -b -m \
+        ssh_ "start-stop-daemon -S -b -m \
             -p '$REMOTE_DIR/retroarch.pid' -x '$REMOTE_DIR/launch-retroarch.sh'"
         if ! wait_for_port; then
             echo "RetroArch command interface did not start for $preset_relative pass $pass" >&2
-            "${ADB[@]}" shell "tail -160 '$REMOTE_LOG' 2>/dev/null || true"
+            ssh_ "tail -160 '$REMOTE_LOG' 2>/dev/null || true"
             exit 1
         fi
 
         run_ctl raw-send SET_SHADER "$remote_preset" >/dev/null
         sleep 2
-        "${ADB[@]}" shell "pidof retroarch >/dev/null 2>&1" || {
+        ssh_ "pidof retroarch >/dev/null 2>&1" || {
             echo "RetroArch exited while loading $preset_relative pass $pass" >&2
             exit 1
         }
@@ -382,7 +498,7 @@ for preset_relative in "${PRESETS[@]}"; do
         if [ "$pass" = "1" ]; then
             run_ctl save-state >/dev/null
             sleep 2
-            "${ADB[@]}" shell "find '$REMOTE_DIR/states' -type f | grep -q ." || {
+            ssh_ "find '$REMOTE_DIR/states' -type f | grep -q ." || {
                 echo "save-state file was not created for $preset_relative" >&2
                 exit 1
             }
@@ -391,8 +507,10 @@ for preset_relative in "${PRESETS[@]}"; do
 
             run_ctl raw-send OPEN_MENU >/dev/null
             sleep 1
-            local_menu_screenshot="$RESULT_DIR/${preset_slug%.glslp}-menu-display-pass1.png"
-            capture_display "$local_menu_screenshot"
+            if [ "$DISPLAY_CAPTURE" = "1" ]; then
+                local_menu_screenshot="$RESULT_DIR/${preset_slug%.glslp}-menu-display-pass1.png"
+                capture_display "$local_menu_screenshot"
+            fi
             run_ctl menu-toggle >/dev/null
             sleep 3
             gameplay_status="$(run_ctl status)"
@@ -404,8 +522,10 @@ for preset_relative in "${PRESETS[@]}"; do
                     exit 1
                     ;;
             esac
-            local_gameplay_display="$RESULT_DIR/${preset_slug%.glslp}-gameplay-display-pass1.png"
-            capture_display "$local_gameplay_display"
+            if [ "$DISPLAY_CAPTURE" = "1" ]; then
+                local_gameplay_display="$RESULT_DIR/${preset_slug%.glslp}-gameplay-display-pass1.png"
+                capture_display "$local_gameplay_display"
+            fi
         fi
 
         run_ctl raw-send SCREENSHOT >/dev/null
@@ -419,13 +539,13 @@ for preset_relative in "${PRESETS[@]}"; do
         if [ "$pass" = "1" ]; then
             run_ctl raw-send "SET_SHADER " >/dev/null
             sleep 1
-            "${ADB[@]}" shell "pidof retroarch >/dev/null 2>&1" || {
+            ssh_ "pidof retroarch >/dev/null 2>&1" || {
                 echo "RetroArch exited while clearing $preset_relative" >&2
                 exit 1
             }
             run_ctl raw-send SET_SHADER "$remote_preset" >/dev/null
             sleep 1
-            "${ADB[@]}" shell "pidof retroarch >/dev/null 2>&1" || {
+            ssh_ "pidof retroarch >/dev/null 2>&1" || {
                 echo "RetroArch exited while reapplying $preset_relative" >&2
                 exit 1
             }
@@ -433,12 +553,12 @@ for preset_relative in "${PRESETS[@]}"; do
 
         local_screenshot="$RESULT_DIR/${preset_slug%.glslp}-pass${pass}.png"
         local_log="$RESULT_DIR/${preset_slug%.glslp}-pass${pass}.log"
-        "${ADB[@]}" pull "$remote_screenshot" "$local_screenshot" >/dev/null
+        scp_ "root@$HOST:$remote_screenshot" "$local_screenshot" >/dev/null
         [ -s "$local_screenshot" ] || {
             echo "RetroArch screenshot is empty after transfer for $preset_relative pass $pass" >&2
             exit 1
         }
-        "${ADB[@]}" exec-out cat "$REMOTE_LOG" >"$local_log"
+        ssh_ "cat '$REMOTE_LOG'" >"$local_log"
         grep -Fq "[Shaders] Applying shader: \"$remote_preset\"." "$local_log" || {
             echo "RetroArch did not log the applied preset for $preset_relative pass $pass" >&2
             exit 1
@@ -519,26 +639,26 @@ REMOTE_BROWSE_PRESET="$REMOTE_SHADERS/leaf-recommended/subtle-scanlines.glslp"
 AUTO_APPLY_LOG="$RESULT_DIR/fugazi-global-apply.log"
 AUTO_CLEAR_LOG="$RESULT_DIR/fugazi-global-clear.log"
 
-"${ADB[@]}" shell "
+ssh_ "
 mkdir -p '$REMOTE_AUTO_CONFIG_DIR'
 printf '%s\n' '#reference \"$REMOTE_AUTO_PRESET\"' > '$REMOTE_GLOBAL_PRESET'
 sed -i 's/^video_shader_enable = .*/video_shader_enable = \"true\"/' '$REMOTE_CONFIG'
 rm -f '$REMOTE_LOG' '$REMOTE_DIR/retroarch.pid'
 "
 GLOBAL_PRESET_HASH="$(
-    "${ADB[@]}" shell "sha256sum '$REMOTE_GLOBAL_PRESET'" |
+    ssh_ "sha256sum '$REMOTE_GLOBAL_PRESET'" |
         awk '{print $1}' |
         tr -d '\r'
 )"
 
-"${ADB[@]}" shell "start-stop-daemon -S -b -m \
+ssh_ "start-stop-daemon -S -b -m \
     -p '$REMOTE_DIR/retroarch.pid' -x '$REMOTE_DIR/launch-retroarch.sh'"
 wait_for_port || {
     echo "RetroArch did not start for the Fugazi automatic-preset regression" >&2
     exit 1
 }
 sleep 2
-"${ADB[@]}" exec-out cat "$REMOTE_LOG" >"$AUTO_APPLY_LOG"
+ssh_ "cat '$REMOTE_LOG'" >"$AUTO_APPLY_LOG"
 if ! grep -Fq \
     "[Shaders] Specific shader preset found at \"$REMOTE_GLOBAL_PRESET\"." \
     "$AUTO_APPLY_LOG"; then
@@ -553,7 +673,7 @@ fi
 run_ctl raw-send SET_SHADER "$REMOTE_BROWSE_PRESET" >/dev/null
 sleep 1
 GLOBAL_PRESET_HASH_AFTER_BROWSE="$(
-    "${ADB[@]}" shell "sha256sum '$REMOTE_GLOBAL_PRESET'" |
+    ssh_ "sha256sum '$REMOTE_GLOBAL_PRESET'" |
         awk '{print $1}' |
         tr -d '\r'
 )"
@@ -567,17 +687,17 @@ wait_for_exit || {
     exit 1
 }
 
-"${ADB[@]}" shell "
+ssh_ "
 rm -f '$REMOTE_GLOBAL_PRESET' '$REMOTE_LOG' '$REMOTE_DIR/retroarch.pid'
 "
-"${ADB[@]}" shell "start-stop-daemon -S -b -m \
+ssh_ "start-stop-daemon -S -b -m \
     -p '$REMOTE_DIR/retroarch.pid' -x '$REMOTE_DIR/launch-retroarch.sh'"
 wait_for_port || {
     echo "RetroArch did not start after clearing the Fugazi-style preset" >&2
     exit 1
 }
 sleep 2
-"${ADB[@]}" exec-out cat "$REMOTE_LOG" >"$AUTO_CLEAR_LOG"
+ssh_ "cat '$REMOTE_LOG'" >"$AUTO_CLEAR_LOG"
 if grep -Fq "[Shaders] Specific shader preset found at " "$AUTO_CLEAR_LOG"; then
     echo "the cleared Fugazi-style global preset was still applied" >&2
     exit 1
@@ -588,7 +708,7 @@ wait_for_exit || {
     exit 1
 }
 
-python3 - "$MANIFEST" "$RESULT_TSV" "$RESULT_DIR/report.json" "$SERIAL" \
+python3 - "$MANIFEST" "$RESULT_TSV" "$RESULT_DIR/report.json" "$HOST" \
     "$RETROARCH_BUILD_MANIFEST" "$CORE_ID" "$CONTENT_KIND" <<'PY'
 import csv
 import json
