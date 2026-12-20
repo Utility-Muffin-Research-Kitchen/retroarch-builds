@@ -34,21 +34,6 @@ MLP1 vertical-slice build:
 ./smoke-mlp1-command.sh
 ```
 
-To build MLP1 recording support from the locked MPP and ffmpeg-rockchip
-revisions, then require RetroArch to use it:
-
-```sh
-./build-mlp1-ffmpeg.py
-MLP1_REQUIRE_FFMPEG=1 ./build-mlp1.sh
-```
-
-The host command clones the two sources into ignored `workdir/`, rejects a
-dirty or wrong-revision checkout, and reuses validated output when its source
-lock, toolchain image ID, build script, configure inputs, and output checksums
-still match `output/mlp1/ffmpeg/input-stamp.json`. The stamp also records the
-exact source URLs and commits. The first run needs network access to clone any
-missing source. Leaf's ZIP path calls this command before building RetroArch.
-
 MLP1 build with Jawaka's current patch set:
 
 ```sh
@@ -94,9 +79,7 @@ host.
 With the `get-status-system-id` patch, the command smoke also runs
 `./smoke-mlp1-get-status.sh`: the same test core with an info file that has no
 `systemid` (`tests/get-status/`) must answer `GET_STATUS` with its library name
-and keep running. An unpatched binary dies there with SIGSEGV. A recording
-build needs FFmpeg 6.1, which the sysroot lacks, so the smoke adds
-`output/mlp1/ffmpeg/lib` (or `FFMPEG_LIB_DIR`) to the library path, and mounts
+and keep running. An unpatched binary dies there with SIGSEGV. The smoke mounts
 the binary's parent directory so a card-style `lib/` beside `bin/` resolves
 through the RUNPATH.
 
@@ -154,7 +137,7 @@ path; the harness never copies, changes, or deletes the source content:
 
 ```sh
 SHADER_TEST_CORE_ID=mgba \
-SHADER_TEST_REMOTE_CONTENT='/media/sdcard1/Roms/GBA/example.zip' \
+SHADER_TEST_REMOTE_CONTENT='/roms/Roms/GBA/example.zip' \
 SHADER_SMOKE_REPEAT_COUNT=1 \
 ADB_SERIAL=<serial> make smoke-shaders-mlp1
 ```
@@ -165,7 +148,7 @@ read-only device content case:
 ```sh
 SHADER_PERF_PRESET='leaf-bundled/interpolation/sharp-bilinear-simple.glslp' \
 SHADER_PERF_CORE_ID=snes9x \
-SHADER_PERF_REMOTE_CONTENT='/media/sdcard1/Roms/SFC/example.zip' \
+SHADER_PERF_REMOTE_CONTENT='/roms/Roms/SFC/example.zip' \
 SHADER_PERF_CONTENT_CLASS='224-line console' \
 ADB_SERIAL=<serial> make performance-shader-mlp1
 ```
@@ -214,7 +197,6 @@ Outputs:
 - MLP1 binary: `output/mlp1/bin/retroarch`
 - MLP1 build manifest: `output/mlp1/build-manifest.json`
 - MLP1 SDL2 for RetroArch: `output/mlp1/lib/retroarch/libSDL2-2.0.so.0`
-- MLP1 FFmpeg input stamp: `output/mlp1/ffmpeg/input-stamp.json`
 - MLP1 GLSL shader bundle: `output/mlp1/shaders/`
 - Jawaka pak: `build/package/RetroArch.pak` (staged under `Apps/shared/`)
 
@@ -262,7 +244,6 @@ The upstream RetroArch source is **not** committed into this repo.
 | `MLP1_ENABLE_MALI_FBDEV` | `0` | Optional Mali fbdev build flag |
 | `MLP1_APPLY_COMMON_PATCHES` | `0` | Disabled guard against applying Spruce/common patches implicitly |
 | `MLP1_PATCH_SET` | empty | Comma-separated explicit patch set |
-| `MLP1_REQUIRE_FFMPEG` | `0` | Fail when the stamped FFmpeg output is missing; Leaf releases set this to `1` |
 | `JOBS` | container CPU count | Parallel make jobs |
 
 Supported `MLP1_PATCH_SET` entries:

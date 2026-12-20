@@ -61,7 +61,8 @@ SDCARD_PATH=${SDCARD_PATH:-${JAWAKA_SDCARD_ROOT:-$PAK_SDCARD_ROOT}}
 if [ -z "${PLATFORM:-}" ]; then
     PLATFORM=$(infer_platform)
 fi
-PLATFORM_ENV_FILE="$SDCARD_PATH/.system/leaf/platforms/$PLATFORM/launcher/env.sh"
+PLATFORM_PATH=${UMRK_PLATFORM_PATH:-$SDCARD_PATH/.system/leaf/platforms/$PLATFORM}
+PLATFORM_ENV_FILE="$PLATFORM_PATH/launcher/env.sh"
 
 if [ -n "${UMRK_ENV_FILE:-}" ] && [ -f "$UMRK_ENV_FILE" ]; then
     . "$UMRK_ENV_FILE"
@@ -73,8 +74,9 @@ SDCARD_PATH=${SDCARD_PATH:-${JAWAKA_SDCARD_ROOT:-$PAK_SDCARD_ROOT}}
 if [ -z "${PLATFORM:-}" ]; then
     PLATFORM=$(infer_platform)
 fi
+UMRK_PLATFORM_PATH=${UMRK_PLATFORM_PATH:-$SDCARD_PATH/.system/leaf/platforms/$PLATFORM}
 if [ -z "${UMRK_LAUNCHER_PATH:-}" ]; then
-    UMRK_LAUNCHER_PATH=$SDCARD_PATH/.system/leaf/platforms/$PLATFORM/launcher
+    UMRK_LAUNCHER_PATH=$UMRK_PLATFORM_PATH/launcher
 fi
 UMRK_BIN_PATH=${UMRK_BIN_PATH:-$UMRK_LAUNCHER_PATH/bin}
 
@@ -86,7 +88,7 @@ find_runner() {
 
     for candidate in \
         "$UMRK_BIN_PATH/jawaka-retroarch-runner" \
-        "$SDCARD_PATH/.system/leaf/platforms/$PLATFORM/launcher/bin/jawaka-retroarch-runner"
+        "$UMRK_PLATFORM_PATH/launcher/bin/jawaka-retroarch-runner"
     do
         if [ -x "$candidate" ]; then
             printf '%s\n' "$candidate"
@@ -104,6 +106,7 @@ RUNNER=$(find_runner) || {
 
 export PLATFORM
 export SDCARD_PATH
+export UMRK_PLATFORM_PATH
 export UMRK_LAUNCHER_PATH
 export UMRK_BIN_PATH
 export JAWAKA_SDCARD_ROOT=$SDCARD_PATH

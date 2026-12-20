@@ -218,7 +218,7 @@ fi
 echo "Pausing the launcher stack for exclusive display ownership"
 "${ADB[@]}" shell "
 : > '$REMOTE_DIR/paused-pids'
-for name in loong_pangu jawakad jawaka-launcher jawaka-menu; do
+for name in jawakad jawaka-launcher jawaka-menu; do
     for pid in \$(pidof \"\$name\" 2>/dev/null || true); do
         grep -qx \"\$pid\" '$REMOTE_DIR/paused-pids' 2>/dev/null || echo \"\$pid\" >> '$REMOTE_DIR/paused-pids'
         kill -STOP \"\$pid\" 2>/dev/null || true
