@@ -1,0 +1,127 @@
+Look up modified memrefs in long chains without walking the whole chain.
+
+With RetroAchievements on, RetroArch parses the game's achievements on the
+main thread at game start. rcheevos turns every link of an AddAddress or
+AddSource chain into a modified memref whose parent is the link before it,
+and rc_alloc_modified_memref() first looks for an equal one among all that
+exist. rc_operands_are_equal() compared the parents before the modifiers, so
+nearly every candidate cost a walk down both chains to their first link. A
+set with long chains froze the game for seconds: BananaLinux measured about
+26 s on an RG DS Plus (130 achievements), and about 0.25 s with their fix.
+
+Give each modified memref a depth, compare that and the modifier before the
+parent, and treat two pointers to the same memref as equal at once. The
+answer is the same, only cheaper: equal chains always have equal depth. The
+struct does not grow (depth sits in padding). Also free the scratch memory
+that rc_classify_conditions() leaked once a definition outgrew its built-in
+buffer, which long chains do.
+
+Backport to the rcheevos 12.1.0 that RetroArch v1.22.2 bundles, from
+https://github.com/RetroAchievements/rcheevos, both by Jamiras:
+  84f3f9bdf7bb ("greatly improve performance converting long AddSource
+    chains into modified_memref chains", #482, v12.2.0): the src changes,
+    without its leftover "1 == 1"
+  fef2f83c4508 ("allow {recall} of const to match across alts", #542,
+    v12.5.0): only the same-memref quick match
+BananaLinux found the freeze and first made this backport, by JorreFog:
+https://github.com/Bananalinux/BananaLinux at 4323ca9d7cae, buildroot/
+patches/retroarch/0006-cheevos-rcheevos-modified-memref-chains-compared-in-
+linear-time.patch. This one matches it and adds the leak fix.
+
+Drop this patch once Leaf builds a RetroArch with rcheevos 12.2.0 or newer.
+
+diff --git a/deps/rcheevos/src/rcheevos/condset.c b/deps/rcheevos/src/rcheevos/condset.c
+index 38507ffcd4..df067a24f5 100644
+--- a/deps/rcheevos/src/rcheevos/condset.c
++++ b/deps/rcheevos/src/rcheevos/condset.c
+@@ -62,8 +62,10 @@ static int32_t rc_classify_conditions(rc_condset_t* self, const char* memaddr, c
+   do {
+     rc_parse_condition_internal(&condition, &memaddr, &parse);
+ 
+-    if (parse.offset < 0)
++    if (parse.offset < 0) {
++      rc_destroy_parse_state(&parse);
+       return parse.offset;
++    }
+ 
+     ++index;
+ 
+@@ -106,7 +108,9 @@ static int32_t rc_classify_conditions(rc_condset_t* self, const char* memaddr, c
+    * logic in rc_find_next_classification */
+   self->num_other_conditions += chain_length - 1;
+ 
+-  return index;
++  rc_destroy_parse_state(&parse);
++
++  return (int32_t)index;
+ }
+ 
+ static int rc_find_next_classification(const char* memaddr) {
+diff --git a/deps/rcheevos/src/rcheevos/memref.c b/deps/rcheevos/src/rcheevos/memref.c
+index f1e92102f0..86d6ae5344 100644
+--- a/deps/rcheevos/src/rcheevos/memref.c
++++ b/deps/rcheevos/src/rcheevos/memref.c
+@@ -154,8 +154,14 @@ rc_modified_memref_t* rc_alloc_modified_memref(rc_parse_state_t* parse, uint8_t
+   memcpy(&modified_memref->parent, parent, sizeof(modified_memref->parent));
+   memcpy(&modified_memref->modifier, modifier, sizeof(modified_memref->modifier));
+   modified_memref->modifier_type = modifier_type;
++  modified_memref->depth = 0;
+   modified_memref->memref.address = rc_operand_is_memref(modifier) ? modifier->value.memref->address : modifier->value.num;
+ 
++  if (rc_operand_is_memref(parent) && parent->value.memref->value.memref_type == RC_MEMREF_TYPE_MODIFIED_MEMREF) {
++    const rc_modified_memref_t* parent_modified_memref = (rc_modified_memref_t*)parent->value.memref;
++    modified_memref->depth = parent_modified_memref->depth + 1;
++  }
++
+   return modified_memref;
+ }
+ 
+diff --git a/deps/rcheevos/src/rcheevos/operand.c b/deps/rcheevos/src/rcheevos/operand.c
+index 787c9c5851..a1f300892a 100644
+--- a/deps/rcheevos/src/rcheevos/operand.c
++++ b/deps/rcheevos/src/rcheevos/operand.c
+@@ -325,7 +325,13 @@ int rc_operands_are_equal(const rc_operand_t* left, const rc_operand_t* right) {
+   }
+ 
+   /* comparing two memrefs - look for exact matches on type and size */
+-  if (left->size != right->size || left->value.memref->value.memref_type != right->value.memref->value.memref_type)
++  if (left->size != right->size)
++    return 0;
++
++  if (left->value.memref == right->value.memref) /* quick match if pointing to same memref */
++    return 1;
++
++  if (left->value.memref->value.memref_type != right->value.memref->value.memref_type)
+     return 0;
+ 
+   switch (left->value.memref->value.memref_type) {
+@@ -334,8 +340,10 @@ int rc_operands_are_equal(const rc_operand_t* left, const rc_operand_t* right) {
+       const rc_modified_memref_t* left_memref = (const rc_modified_memref_t*)left->value.memref;
+       const rc_modified_memref_t* right_memref = (const rc_modified_memref_t*)right->value.memref;
+       return (left_memref->modifier_type == right_memref->modifier_type &&
+-              rc_operands_are_equal(&left_memref->parent, &right_memref->parent) &&
+-              rc_operands_are_equal(&left_memref->modifier, &right_memref->modifier));
++              left_memref->depth == right_memref->depth &&
++              rc_operands_are_equal(&left_memref->modifier, &right_memref->modifier) &&
++              rc_operands_are_equal(&left_memref->parent, &right_memref->parent)
++        );
+     }
+ 
+     default:
+diff --git a/deps/rcheevos/src/rcheevos/rc_internal.h b/deps/rcheevos/src/rcheevos/rc_internal.h
+index 5432e0e4cd..81333afd7d 100644
+--- a/deps/rcheevos/src/rcheevos/rc_internal.h
++++ b/deps/rcheevos/src/rcheevos/rc_internal.h
+@@ -14,10 +14,11 @@ typedef struct rc_scratch_string {
+ rc_scratch_string_t;
+ 
+ typedef struct rc_modified_memref_t {
+-  rc_memref_t memref;              /* for compatibility with rc_operand_t.value.memref */
++  rc_memref_t memref;              /* For compatibility with rc_operand_t.value.memref */
+   rc_operand_t parent;             /* The parent memref this memref is derived from (type will always be a memref type) */
+   rc_operand_t modifier;           /* The modifier to apply to the parent. */
+   uint8_t modifier_type;           /* How to apply the modifier to the parent. (RC_OPERATOR_*) */
++  uint16_t depth;                  /* The number of parents this memref has. */
+ }
+ rc_modified_memref_t;
+ 

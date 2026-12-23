@@ -261,6 +261,7 @@ Supported `MLP1_PATCH_SET` entries:
 | `sdl-gl-attributes` | store the GL context version and profile in `bind_api` and apply them again after SDL's video subsystem starts, since SDL resets them there; without it a Debian-style SDL that defaults to desktop GL gets the wrong context. Apply it after `wayland-swap-interval`. Check: `make sdl-gl-attributes-patch-test` |
 | `hotkey-poll-block` | with `input_hotkey_block_delay` at 0, block game input from the poll that first sees the hotkey modifier, so a chord whose modifier and button land in one poll no longer hands the button to the core for a frame (Menu + R2 fast-forward could not turn off on gambatte and gpSP). Check: `make hotkey-poll-block-patch-test` |
 | `get-status-system-id` | answer `GET_STATUS` for a core whose `.info` has no `systemid` (Game & Watch, EasyRPG) with its library name instead of crashing on the NULL system id; jawakad sends `GET_STATUS` on every in-game Menu tap, so the tap used to kill those games. Upstream fixed it after v1.22.2 (libretro/RetroArch#18585). Check: `make get-status-smoke-mlp1` |
+| `rcheevos-long-chains` | find an achievement's existing memory reads without walking its whole AddAddress/AddSource chain for each one, which froze some games for seconds at start with RetroAchievements on. Backport to the bundled rcheevos 12.1.0; upstream fixed it in 12.2.0. Check: `make rcheevos-long-chains-patch-test` |
 
 ## Notes
 
