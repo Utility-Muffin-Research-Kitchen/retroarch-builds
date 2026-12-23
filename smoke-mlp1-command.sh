@@ -57,6 +57,7 @@ PATCH_PATHS = {
     "sdl-gl-attributes": "mlp1/0008-sdl-gl-apply-attributes-after-video-init.patch",
     "hotkey-poll-block": "mlp1/0009-hotkey-block-at-poll.patch",
     "get-status-system-id": "mlp1/0010-get-status-null-system-id.patch",
+    "rcheevos-long-chains": "mlp1/0011-rcheevos-long-memref-chains.patch",
 }
 
 entries = [name for name in patch_set.split(",") if name]
