@@ -503,9 +503,9 @@ int main(int argc, char **argv)
          active, subset->public_.num_achievements,
          rc_memrefs_count_modified_memrefs(client->game->runtime.memrefs));
 
+   rc_client_destroy(client); /* still raises events, which go to the dump */
    if (fclose(out))
       die("cannot finish the dump");
-   rc_client_destroy(client);
    free(set.data);
    return 0;
 }
