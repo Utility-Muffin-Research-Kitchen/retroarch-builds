@@ -1,0 +1,99 @@
+diff --git a/gfx/drivers_context/sdl_gl_ctx.c b/gfx/drivers_context/sdl_gl_ctx.c
+index af504a2..0479f4c 100644
+--- a/gfx/drivers_context/sdl_gl_ctx.c
++++ b/gfx/drivers_context/sdl_gl_ctx.c
+@@ -54,6 +54,7 @@ typedef struct gfx_ctx_sdl_data
+ #ifdef HAVE_SDL2
+    SDL_Window    *win;
+    SDL_GLContext  ctx;
++   SDL_GLContext  hw_ctx;   /* the core's, sharing objects with ctx */
+ #else
+    SDL_Surface *win;
+ #endif
+@@ -70,6 +71,7 @@ typedef struct gfx_ctx_sdl_data
+    bool full;
+    bool resized;
+    bool subsystem_inited;
++   bool use_hw_ctx;
+ } gfx_ctx_sdl_data_t;
+ 
+ /* TODO/FIXME - static global */
+@@ -97,13 +99,17 @@ static void sdl_ctx_destroy_resources(gfx_ctx_sdl_data_t *sdl)
+       return;
+ 
+ #ifdef HAVE_SDL2
++   if (sdl->hw_ctx)
++      SDL_GL_DeleteContext(sdl->hw_ctx);
++
+    if (sdl->ctx)
+       SDL_GL_DeleteContext(sdl->ctx);
+ 
+    if (sdl->win)
+       SDL_DestroyWindow(sdl->win);
+ 
+-   sdl->ctx = NULL;
++   sdl->hw_ctx = NULL;
++   sdl->ctx    = NULL;
+ #else
+    if (sdl->win)
+       SDL_FreeSurface(sdl->win);
+@@ -346,6 +352,22 @@ static bool sdl_ctx_set_video_mode(void *data,
+       if (!(sdl->ctx = SDL_GL_CreateContext(sdl->win)))
+          goto error;
+    }
++
++   /* bind_hw_render() runs before this when the core asks for a context of
++    * its own. SDL shares with the current context and makes the new one
++    * current, so go back to the video driver's afterwards. */
++   if (sdl->use_hw_ctx && !sdl->hw_ctx)
++   {
++      SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
++      sdl->hw_ctx = SDL_GL_CreateContext(sdl->win);
++      SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
++
++      if (!sdl->hw_ctx)
++         goto error;
++      if (SDL_GL_MakeCurrent(sdl->win, sdl->ctx) < 0)
++         goto error;
++      RARCH_LOG("[SDL GL] Created a shared context for the core.\n");
++   }
+ #endif
+ 
+    sdl->full                    = fullscreen;
+@@ -534,6 +556,24 @@ static uint32_t sdl_ctx_get_flags(void *data)
+    return flags;
+ }
+ 
++#ifdef HAVE_SDL2
++/* gl2 and glcore call this without checking for it whenever a core sets
++ * RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT. */
++static void sdl_ctx_bind_hw_render(void *data, bool enable)
++{
++   gfx_ctx_sdl_data_t *sdl = (gfx_ctx_sdl_data_t*)data;
++
++   if (!sdl)
++      return;
++
++   sdl->use_hw_ctx = enable;
++
++   if (sdl->win && sdl->ctx)
++      SDL_GL_MakeCurrent(sdl->win,
++            (enable && sdl->hw_ctx) ? sdl->hw_ctx : sdl->ctx);
++}
++#endif
++
+ static bool sdl_ctx_suppress_screensaver(void *data, bool enable) { return false; }
+ static void sdl_ctx_set_flags(void *data, uint32_t flags) { }
+ 
+@@ -567,7 +607,11 @@ const gfx_ctx_driver_t gfx_ctx_sdl_gl =
+    "gl_sdl",
+    sdl_ctx_get_flags,
+    sdl_ctx_set_flags,
++#ifdef HAVE_SDL2
++   sdl_ctx_bind_hw_render,
++#else
+    NULL, /* bind_hw_render */
++#endif
+    NULL,
+    NULL
+ };

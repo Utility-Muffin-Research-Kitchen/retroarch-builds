@@ -252,9 +252,13 @@ apply_named_patch() {
         "")
             return 0
             ;;
+        sdl-gl-shared-context)
+            patch_path="$REPO_ROOT/patches/mlp1/0012-sdl-gl-shared-context.patch"
+            patch_label="mlp1/$(basename "$patch_path")"
+            ;;
         *)
             echo "unknown MLP1 patch set entry: $name" >&2
-            echo "known entries: portrait-rotation, command-menu, jawaka-load-content, controller-bindings, record-scale-clamp, record-indicator, wayland-swap-interval, sdl-gl-attributes, hotkey-poll-block, get-status-system-id, rcheevos-long-chains" >&2
+            echo "known entries: portrait-rotation, command-menu, jawaka-load-content, controller-bindings, record-scale-clamp, record-indicator, wayland-swap-interval, sdl-gl-attributes, hotkey-poll-block, get-status-system-id, rcheevos-long-chains, sdl-gl-shared-context" >&2
             exit 1
             ;;
     esac
@@ -317,6 +321,8 @@ configure_flags=(
     "--enable-zlib"
     "--enable-opengles"
     "--enable-opengles3"
+    "--enable-opengles3_1"
+    "--enable-opengles3_2"
     "--enable-egl"
     "--disable-ffmpeg"
 )

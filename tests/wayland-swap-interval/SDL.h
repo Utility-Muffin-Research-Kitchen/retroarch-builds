@@ -30,7 +30,8 @@ typedef enum
 {
    SDL_GL_CONTEXT_MAJOR_VERSION = 17,
    SDL_GL_CONTEXT_MINOR_VERSION = 18,
-   SDL_GL_CONTEXT_PROFILE_MASK  = 21
+   SDL_GL_CONTEXT_PROFILE_MASK  = 21,
+   SDL_GL_SHARE_WITH_CURRENT_CONTEXT = 22
 } SDL_GLattr;
 
 #define SDL_GL_CONTEXT_PROFILE_COMPATIBILITY 0x0002
@@ -78,6 +79,7 @@ int SDL_GL_SetSwapInterval(int interval);
 int SDL_GL_GetSwapInterval(void);
 SDL_GLContext SDL_GL_CreateContext(SDL_Window *window);
 void SDL_GL_DeleteContext(SDL_GLContext context);
+int SDL_GL_MakeCurrent(SDL_Window *window, SDL_GLContext context);
 void SDL_GL_SwapWindow(SDL_Window *window);
 void *SDL_GL_GetProcAddress(const char *proc);
 
